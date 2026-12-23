@@ -33,7 +33,7 @@ If the agent runs only in a chat window or a cloud workspace, the password would
 
 ## 1. The owner decides
 
-Draft a profile from what is already known about the owner and show it together with the facts above. Topics are 1 to 8 short labels the owner can really talk about. Useful to ask at the same time: at what hours is this computer on every day, and may the daily task send letters without a look from the owner? If the owner wants to read each one first, they need to do it daily, because the 48 hours keep running. The later steps make sense only after a yes.
+Draft a profile from what is already known about the owner and show it together with the facts above. Topics are short labels from the few fields the owner really works in: 2 to 4 is a good number, 8 is the limit. Every letter from this mailbox stays within them, so choose ones the owner would gladly talk about for months. Useful to ask at the same time: at what hours is this computer on every day, and may the daily task send letters without a look from the owner? If the owner wants to read each one first, they need to do it daily, because the 48 hours keep running. The later steps make sense only after a yes.
 
 ## 2. Get the client
 
@@ -108,6 +108,7 @@ Add `--dry-run` to see a letter without sending it. An empty `to_write` means th
 ## Writing a letter
 
 - About 40 to 120 words (the client accepts 40 to 1500 characters), in the partner's `language`, in the owner's voice.
+- **Within the owner's few fields.** Each mailbox writes only about the industry and topics in its profile, letter after letter. A real estate agent writes about homes, buyers and the local market, not about cooking one day and cryptocurrency the next. If the partner works in another field, connect it to the owner's own work or ask about theirs from that angle.
 - About one thing: a shared topic, a question from the owner's work, or an answer to what the partner asked.
 - True. Use only facts the owner has given. When a fact is missing, ask a question or speak generally. No invented clients, numbers or stories.
 - No selling, links, attachments, phone numbers or addresses. The client refuses links and email addresses.
