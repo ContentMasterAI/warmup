@@ -1,13 +1,13 @@
 """End to end on this computer: the real client, the real Worker (wrangler dev on :8787)
 and a real mail server (GreenMail, IMAPS :3993, SMTPS :3465). Passwords are held in memory."""
-import contentmaster as cm, contextlib, io, json, ssl, sys, tempfile, hashlib, random
+import contentmaster as cm, contextlib, io, json, os, ssl, sys, tempfile, hashlib, random
 from pathlib import Path
 
-cm.SERVER = "http://127.0.0.1:8787"
+cm.SERVER = os.environ.get("CM_SERVER", "http://127.0.0.1:8787")
 cm.HOME = Path(tempfile.mkdtemp())
 ssl.create_default_context = ssl._create_unverified_context  # test certificate only
 vault = {}
-cm.ask_password = lambda a: "secret-" + a
+cm.ask_password = lambda a, hosts: "secret-" + a
 cm.store_password = lambda a, p: vault.__setitem__(a, p) or "test vault"
 cm.read_password = vault.__getitem__
 cm.forget_password = lambda a: vault.pop(a, None)
@@ -35,6 +35,20 @@ def subjects(a, folder):
     b.logout()
     return n
 
+
+class Gmail:
+    """Stands in for Gmail's own IMAP extension, which the test server lacks."""
+    def __init__(self, hits): self.hits, self.log = hits, []
+    def capability(self): return "OK", [b"IMAP4rev1 X-GM-EXT-1 MOVE"]
+    def select(self, *a, **k): return "OK", [b"1"]
+    def uid(self, *a): self.log.append(a); return "OK", [self.hits]
+
+
+g = Gmail(b"7 9")
+assert cm.rescue(g, b"9", "<a.1@x.com>") and g.log[-1] == ("STORE", b"9", "+X-GM-LABELS", "(\\Important)"), g.log
+g = Gmail(b"")
+assert not cm.rescue(g, b"9", "<a.1@x.com>") and len(g.log) == 1
+assert not cm.rescue(Gmail(b"9"), b"9", '<a" OR in:anywhere@x>')
 
 tag = "t%06d" % random.randrange(10**6)
 A, B = tag + "a@gmail.com", tag + "b@yahoo.com"
@@ -69,6 +83,8 @@ good = "I help sellers get a home ready for photos. What is the one change you s
 send = ["send", "--email", first, "--match", todo["match"]]
 assert "characters" in run(*send, "--subject", "Hello there", body="short")["error"]
 assert "no links" in run(*send, "--subject", "Hello there", body=good + " See www.pitch.com")["error"]
+for bad in (" bit.ly/x1", " zalo.me/0123"):
+    assert "no links" in run(*send, "--subject", "Hello there", body=good + bad)["error"]
 assert "--subject" in run(*send, body=good)["error"]
 assert run(*send, "--subject", "Staging before photos", "--dry-run", body=good)["nothing_sent"]
 assert subjects(second, "INBOX") == 0

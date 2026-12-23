@@ -126,7 +126,7 @@ export async function settle(db, rows, now) {
 
 // First time: a pause. Second time: removed, and the address cannot rejoin.
 async function penalise(db, who, now) {
-  if (who.pauses >= 1) await db.batch([...forget(db, who.id), db.prepare('INSERT OR REPLACE INTO blocked VALUES(?,?)').bind(who.email_key, now + 3650 * DAY)]);
+  if (who.pauses >= 1) await db.batch([...forget(db, who.id), db.prepare('INSERT OR REPLACE INTO blocked VALUES(?,?)').bind(who.email_key, now + 36500 * DAY)]);
   else await db.prepare("UPDATE members SET status='paused', pauses=pauses+1, paused_until=?, strikes_from=? WHERE id=?").bind(now + RULES.pauseDays * DAY, now, who.id).run();
 }
 
@@ -162,7 +162,7 @@ async function applyReports(db, me, reports, now) {
     } else if (r.kind === 'received') {
       if (r.seq !== m.seq || m.from_id === me.id) { no('no such letter is waiting for you'); continue; }
       if (hash !== m.mid_hash) { no('that Message-ID is not the one the sender reported'); continue; }
-      const st = [db.prepare('UPDATE letters SET seen_at=?, folder=? WHERE match_id=? AND seq=? AND seen_at IS NULL').bind(now, r.folder === 'spam' ? 'spam' : 'inbox', m.id, m.seq)];
+      const st = [db.prepare('UPDATE letters SET seen_at=?, folder=? WHERE match_id=? AND seq=? AND seen_at IS NULL').bind(now, ['spam', 'promotions'].includes(r.folder) ? r.folder : 'inbox', m.id, m.seq)];
       if (m.seq >= m.len) st.push(db.prepare("UPDATE matches SET status='done' WHERE id=?").bind(m.id));
       // Knowing the Message-ID proves this member can read the mailbox it registered.
       if (me.status === 'pending') { st.push(db.prepare("UPDATE members SET status='active' WHERE id=?").bind(me.id)); me.status = 'active'; }
@@ -201,7 +201,7 @@ async function pair(db, me, now) {
   // Openings use at most half of the day's pace, so everyone also receives letters to answer.
   // Openings left unwritten from an earlier day block new ones.
   const base = Math.max(0, Math.min(me.level - load.n, Math.ceil(me.level / 2) - load.started));
-  let room = load.unwritten ? 0 : base + me.credit;
+  let room = load.unwritten ? 0 : Math.min(base + me.credit, me.max_level - load.n);
   if (me.status === 'pending') room = load.o ? 0 : 1;
   if (room <= 0) return;
   const few = (await db.prepare("SELECT COUNT(*) n FROM (SELECT 1 FROM members WHERE status='active' LIMIT ?)").bind(RULES.bootstrapBelow).first()).n < RULES.bootstrapBelow;
@@ -260,6 +260,7 @@ async function whoami(req, db, now) {
   const s = await db.prepare(`SELECT
     (SELECT COUNT(*) FROM letters WHERE from_id=?1) sent, (SELECT COUNT(*) FROM letters WHERE to_id=?1 AND seen_at IS NOT NULL) received,
     (SELECT COUNT(*) FROM letters WHERE from_id=?1 AND folder='inbox') landed_in_inbox, (SELECT COUNT(*) FROM letters WHERE from_id=?1 AND folder='spam') landed_in_spam,
+    (SELECT COUNT(*) FROM letters WHERE from_id=?1 AND folder='promotions') landed_in_promotions,
     (SELECT COUNT(*) FROM strikes WHERE member_id=?1 AND at>?2) unanswered_30_days`).bind(me.id, Math.max(me.strikes_from, now - RULES.strikeDays * DAY)).first();
   return json({ email: me.email, name: me.name, industry: me.industry, topics: JSON.parse(me.topics), languages: JSON.parse(me.languages), status: me.status, letters_per_day: me.level, max_per_day: me.max_level, joined: today(me.created_at), ...s });
 }

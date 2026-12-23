@@ -5,7 +5,7 @@ What it connects to:
   1. your own mail provider (IMAP to find letters, SMTP to send them)
   2. https://contentmaster.ai/api (who to write to, and the reply record)
 What contentmaster.ai receives: the profile you join with, Message-IDs of network
-letters, and whether each landed in the inbox or in spam. Never the password,
+letters, and whether each landed in the inbox, in Promotions or in spam. Never the password,
 never the text or subject of any letter, nothing about any other mail.
 It does not update itself, install anything, or start by itself.
 """
@@ -16,7 +16,7 @@ from email.message import EmailMessage
 from email.utils import format_datetime, formataddr, make_msgid
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 SERVER = "https://contentmaster.ai"
 HOME = Path.home() / ".contentmaster"
 SERVICE = "contentmaster-warmup"
@@ -29,7 +29,7 @@ HOSTS = {  # provider: (imap host, smtp host)
     "fastmail": ("imap.fastmail.com", "smtp.fastmail.com"),
 }
 SIGN = "Written by my AI assistant, as part of the ContentMaster network."
-LINK = re.compile(r"(https?://|www\.)\S+|\b[\w.+-]+@[\w-]+\.[\w.]+|\b[\w-]+\.(com|net|org|io|ai|co|app|dev|vn|info|biz)\b(/\S*)?", re.I)
+LINK = re.compile(r"(https?://|www\.)\S+|\b[\w.+-]+@[\w-]+\.[\w.]+|\b[\w-]+(\.[\w-]+)*\.[a-z]{2,}/\S*|\b[\w-]+\.(com|net|org|io|ai|co|app|dev|vn|info|biz)\b(/\S*)?", re.I)
 
 
 class Stop(Exception):
@@ -86,8 +86,9 @@ def load(addr, joined=True):
 
 
 # ---------- the app password: asked from the owner, kept in this computer's key store ----------
-def ask_password(addr):
-    text = "App password for %s\n\nIt is stored on this computer only and is never sent to contentmaster.ai." % addr
+def ask_password(addr, hosts):
+    text = ("App password for %s\n\nIt is used only to sign in to %s and %s. It is stored on this computer "
+            "and is never sent to contentmaster.ai." % ((addr,) + hosts))
     system = platform.system()
     if system == "Darwin":
         script = ('on run a\nreturn text returned of (display dialog (item 1 of a) default answer "" with hidden answer '
@@ -273,6 +274,20 @@ def move(box, source, uid, target):
     return box.uid("MOVE", uid, quote(target))[0] == "OK"
 
 
+def rescue(box, uid, mid):
+    """Gmail only: notice a letter in the Promotions tab and mark it important.
+    Over IMAP that tab is part of the inbox and cannot be changed, so the mark and the reply are the signals."""
+    if b"X-GM-EXT-1" not in b" ".join(box.capability()[1]).split() or not re.match(r"^<[\w.@+=$%-]+>$", mid):
+        return False
+    if box.select("INBOX")[0] != "OK":
+        return False
+    ok, data = box.uid("SEARCH", "X-GM-RAW", '"rfc822msgid:%s category:promotions"' % mid.strip("<>"))
+    if ok != "OK" or uid not in (data[0] or b"").split():
+        return False
+    box.uid("STORE", uid, "+X-GM-LABELS", "(\\Important)")
+    return True
+
+
 def read_text(raw):
     """Plain words only: no HTML, attachments, links or quoted history."""
     msg = email.message_from_bytes(raw, policy=email.policy.default)
@@ -341,7 +356,7 @@ def cmd_setup(a):
         imap, smtp = imap or HOSTS[p][0], smtp or HOSTS[p][1]
     st = load(addr, joined=False) if state_file(addr).exists() else {"email": addr, "threads": {}, "unreported": []}
     st.update(user=a.user or addr, imap=imap, smtp=smtp, tidy=not a.keep_in_inbox)
-    pw = ask_password(addr)
+    pw = ask_password(addr, (imap, smtp))
     if "gmail" in imap or "yahoo" in imap:
         pw = re.sub(r"\s", "", pw)
     box = open_imap(st, pw)
@@ -399,9 +414,12 @@ def cmd_next(a):
                     continue
                 uid, mid = hit
                 subject, text = fetch(box, folder, uid)
-                if place == "spam" and move(box, folder, uid, "INBOX"):
+                away = folder != "INBOX"  # in spam, or archived by a filter
+                if away and (move(box, folder, uid, "INBOX") if place == "spam" else box.uid("COPY", uid, "INBOX")[0] == "OK"):
                     again = find(box, "INBOX", w["partner"]["email"], since, w["message_id_sha256"])
                     uid, folder = (again[0], "INBOX") if again else (uid, folder)
+                if place == "inbox" and folder == "INBOX" and rescue(box, uid, mid):
+                    place = "promotions"
                 t = st["threads"].setdefault(w["match"], {"match": w["match"], "partner": w["partner"], "letters": []})
                 t["subject"] = t.get("subject") or subject
                 if not any(x["seq"] == w["seq"] for x in t["letters"]):

@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS letters (
   mid_hash TEXT NOT NULL,              -- sha256 of the Message-ID header
   sent_at INTEGER NOT NULL,
   seen_at INTEGER,
-  folder TEXT,                         -- inbox | spam
+  folder TEXT,                         -- inbox | promotions | spam
   PRIMARY KEY (match_id, seq)
 );
 CREATE INDEX IF NOT EXISTS letters_from ON letters(from_id, sent_at);
