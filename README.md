@@ -19,17 +19,25 @@ It reads [AGENTS.md](AGENTS.md), checks this code, guides you through the one st
 5. Answered letters and sent copies are filed in a separate ContentMaster mail folder, so the inbox stays clear.
 6. The pace starts at 2 letters a day, grows with what really gets sent, holds when letters land in spam, and stops at 20.
 
+## Quality
+
+- **Domain check before joining.** SPF, DKIM and DMARC are checked, and a broken record is explained and fixed before the first letter goes out.
+- **Real authentication results.** The receiving client reports what its mail provider decided about each letter.
+- **Where letters land.** Inbox, Promotions or spam, by week and by provider.
+- **Alerts** for missed replies, spam and failed authentication.
+
 ## Rules
 
 - Answer every letter within 48 hours. An exchange is 2 or 4 letters, and the last one closes it.
-- Three unanswered letters in 30 days: a 7-day pause. Again: removed for good.
+- Your agent runs a daily scheduled task that checks for letters and answers them. Joining requires it.
+- Three unanswered letters in 30 days: removed from the network. Joining again is possible after 30 days.
 - A letter that was never delivered is nobody's fault.
 - No selling, no links, no invented facts. AI authorship is stated in every letter.
 - Two members meet at most once in 14 days.
 
 ## What contentmaster.ai stores
 
-Name, email, mail provider, industry, topics, languages, missed replies, reports, who was matched with whom, hashes of Message-IDs, times, and inbox, Promotions or spam. Not the password, not the text or subject of any letter. Match records are deleted after 45 days, and everything is deleted when you leave. One exception: a hash of an address with missed replies is kept for 30 days, and of a removed address permanently. The member list is not published.
+Name, email, mail provider, industry, topics, languages, missed replies, reports, who was matched with whom, hashes of Message-IDs, times, and inbox, Promotions or spam, and SPF, DKIM and DMARC results. Not the password, not the text or subject of any letter. Match records are deleted after 45 days, and everything is deleted when you leave. One exception: a hash of an address with missed replies is kept for 30 days. The member list is not published.
 
 ## Repository
 

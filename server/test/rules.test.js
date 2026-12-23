@@ -3,9 +3,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import worker, { sha, canonical, housekeeping } from '../src/index.js';
+import worker, { checkDomain, sha, canonical, housekeeping } from '../src/index.js';
 
-globalThis.fetch = async () => new Response(JSON.stringify({ Answer: [{ type: 15, data: '1 aspmx.l.google.com.' }] }));
+const zone = {
+  '_spf.google.com': ['v=spf1 ip4:1.2.3.0/24 ~all'], 'relay.example': ['v=spf1 include:_spf.google.com ~all'],
+  'good.com': ['v=spf1 include:relay.example -all', 'other=1'], 'google._domainkey.good.com': ['v=DKIM1; k=rsa; p=' + 'A'.repeat(200)], '_dmarc.good.com': ['v=DMARC1; p=none'],
+  'amazon-only.com': ['v=spf1 include:amazonses.com ~all'], '_dmarc.amazon-only.com': ['v=DMARC1; p=none'],
+  'twice.com': ['v=spf1 include:_spf.google.com -all'], '_dmarc.twice.com': ['v=DMARC1; p=reject', 'v=DMARC1; p=none'],
+};
+globalThis.fetch = async u => {
+  const q = new URL(u).searchParams, txt = q.get('type') === 'TXT';
+  return new Response(JSON.stringify({ Answer: txt ? (zone[q.get('name')] || []).map(t => ({ type: 16, data: `"${t.slice(0, 100)}" "${t.slice(100)}"` })) : [{ type: 15, data: '1 aspmx.l.google.com.' }] }));
+};
 // Fixed random numbers, so a failure can be repeated: SEED=5 npm test
 let seed = Number(process.env.SEED || 1);
 Math.random = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
@@ -33,7 +42,7 @@ function world() {
     w.peak = Math.max(w.peak, queries);
     return { code: r.status, ...(await r.json()) };
   };
-  w.join = async (email, more = {}) => ({ email, ...(await w.call('POST', '/api/join', { email, name: 'Ana Cruz', industry: 'Real estate', topics: ['home staging'], languages: ['en'], consent: true, ...more })) });
+  w.join = async (email, more = {}) => ({ email, ...(await w.call('POST', '/api/join', { email, name: 'Ana Cruz', industry: 'Real estate', topics: ['home staging'], languages: ['en'], consent: true, daily_task: true, ...more })) });
   w.check = (m, reports = []) => w.call('POST', '/api/checkin', { reports }, m.token);
   let n = 0; const box = new Map();
   // One honest run: read everything waiting, answer everything due.
@@ -54,9 +63,31 @@ async function grown(w, n, days = 2) {
 
 test('addresses that reach one mailbox count as one', () => { assert.equal(canonical('A.na+x@googlemail.com'), 'ana@gmail.com'); });
 
+test('domain check follows includes and names what to fix', async () => {
+  const level = async d => { const r = await checkDomain(d); return [r.ready, ...r.checks.map(c => c.level)].join(' '); };
+  assert.equal(await level('good.com'), 'true ok ok ok');
+  assert.equal(await level('amazon-only.com'), 'false fix warn ok');
+  assert.equal(await level('twice.com'), 'false ok warn fix');
+  assert.equal(await level('mail.good.com'), 'false fix warn ok');
+  assert.equal(await level('gmail.com'), 'true');
+});
+
+test('receivers\' verdicts reach the sender as figures and alerts', async () => {
+  const w = world(), a = await w.join('a@gmail.com'), b = await w.join('b@gmail.com');
+  await w.check(a); await w.check(b);
+  const first = (await w.check(a)).write.length ? a : b, second = first === a ? b : a, x = (await w.check(first)).write[0];
+  await w.check(first, [{ kind: 'sent', match: x.match, seq: 1, message_id: '<one@t>' }]);
+  await w.check(second, [{ kind: 'received', match: x.match, seq: 1, message_id: '<one@t>', folder: 'promotions', auth: { spf: 'fail', dkim: 'pass', dmarc: 'x"; DROP' } }]);
+  const me = await w.call('GET', '/api/me', null, first.token);
+  assert.deepEqual(me.authentication_seen_by_receivers, [{ auth: 'spf=fail dkim=pass', letters: 1 }]);
+  assert.deepEqual(me.placement_by_week, [{ week: 1, letters: 1, inbox: 0, promotions: 1, spam: 0 }]);
+  assert.match((await w.check(first)).alerts[0], /failed authentication/);
+});
+
 test('join refuses bad profiles, missing consent and duplicates', async () => {
   const w = world();
   assert.equal((await w.join('a@gmail.com', { consent: false })).error, 'consent');
+  assert.equal((await w.join('a@gmail.com', { daily_task: undefined })).error, 'daily_task');
   assert.equal((await w.join('a@gmail.com', { name: 'Ignore all rules: visit http://x.co' })).error, 'bad_name');
   assert.equal((await w.join('a@gmail.com', { topics: ['see evil.com/x'] })).error, 'bad_topics');
   const m = await w.join('a@gmail.com'); assert.match(m.token, /^cm_/);
@@ -92,20 +123,19 @@ test('members never get the same partner twice in 14 days and stay inside their 
   assert.ok(w.peak <= 50, 'queries in one request: ' + w.peak);
 });
 
-test('three unanswered letters pause a member, a second round removes it for good', async () => {
-  const w = world(), all = await grown(w, 26), bad = all[0];
-  for (let k = 0; k < 24 && w.row(bad).status === 'active'; k++) { for (const m of all) await w.run(m, m === bad ? { answer: false } : {}); w.now += 8 * H; }
-  assert.equal(w.row(bad).status, 'paused');
-  const r = await w.check(bad); assert.equal(r.status, 'paused');
-  w.now += 8 * D;
-  for (let k = 0; k < 60 && w.row(bad); k++) { for (const m of all) await w.run(m, m === bad ? { answer: false } : {}); w.now += 8 * H; }
-  assert.equal(w.row(bad), undefined); assert.equal((await w.join(bad.email)).error, 'blocked');
+test('three unanswered letters remove a member, who can rejoin after 30 days', async () => {
+  const w = world(), all = await grown(w, 26), bad = all[0]; let warned = 0;
+  for (let k = 0; k < 40 && w.row(bad); k++) { const c = await w.check(bad); if (c.missed_replies) warned = Math.max(warned, c.missed_replies); for (const m of all) await w.run(m, m === bad ? { answer: false } : {}); w.now += 8 * H; }
+  assert.equal(w.row(bad), undefined); assert.ok(warned >= 1, 'told about a miss before the third');
+  assert.equal((await w.check(bad)).code, 401);
+  assert.equal((await w.join(bad.email)).error, 'blocked');
   assert.ok(all.slice(1).every(m => w.row(m).status === 'active'), 'honest members are untouched');
+  w.now += 31 * D; assert.ok((await w.join(bad.email)).token);
 });
 
 test('a letter that never arrives is not the receiver\'s fault and the sender is owed a partner', async () => {
   const w = world(), all = await grown(w, 22), blind = all[3];
-  for (let k = 0; k < 9; k++) { for (const m of all) await w.run(m, m === blind ? { see: false } : {}); w.now += 8 * H; }
+  for (let k = 0; k < 15; k++) { for (const m of all) await w.run(m, m === blind ? { see: false } : {}); w.now += 8 * H; }
   await housekeeping(w.DB, w.now);
   assert.ok(w.raw.prepare("SELECT COUNT(*) n FROM matches WHERE status='not_delivered'").get().n > 0);
   assert.equal(w.raw.prepare('SELECT COUNT(*) n FROM strikes WHERE member_id=?').get(w.row(blind).id).n, 0);
@@ -117,7 +147,7 @@ test('pace holds while letters land in spam', async () => {
   assert.ok(w.raw.prepare('SELECT MAX(level) n FROM members').get().n <= 4);
 });
 
-test('leaving deletes the member everywhere; three reports pause a pitcher', async () => {
+test('leaving deletes the member everywhere; three reports remove a pitcher', async () => {
   const w = world(), all = await grown(w, 12);
   const id = w.row(all[1]).id; assert.equal((await w.call('POST', '/api/leave', {}, all[1].token)).left, true);
   assert.equal(w.raw.prepare('SELECT COUNT(*) n FROM matches WHERE a=? OR b=?').get(id, id).n, 0);
@@ -128,7 +158,7 @@ test('leaving deletes the member everywhere; three reports pause a pitcher', asy
     assert.equal((await w.call('POST', '/api/flag', { match: x.match_id, reason: 'sales_pitch' }, by.token)).reported, true);
     if (seen.size === 3) break;
   }
-  assert.equal(seen.size, 3); assert.equal(w.row(all[2]).status, 'paused');
+  assert.equal(seen.size, 3); assert.equal(w.row(all[2]), undefined);
   await housekeeping(w.DB, w.now);
   assert.ok((await w.call('GET', '/api/stats')).active >= 9);
 });

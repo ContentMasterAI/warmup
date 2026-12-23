@@ -9,16 +9,13 @@ CREATE TABLE IF NOT EXISTS members (
   languages TEXT NOT NULL,             -- JSON array of two-letter codes
   provider TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE,
-  status TEXT NOT NULL,                -- pending | active | paused
+  status TEXT NOT NULL,                -- pending | active
   created_at INTEGER NOT NULL,
   last_checkin INTEGER NOT NULL DEFAULT 0,
   level INTEGER NOT NULL DEFAULT 2,    -- letters per day right now
   max_level INTEGER NOT NULL DEFAULT 20,
   level_day TEXT NOT NULL DEFAULT '',
   credit INTEGER NOT NULL DEFAULT 0,   -- replacement partners owed
-  paused_until INTEGER NOT NULL DEFAULT 0,
-  pauses INTEGER NOT NULL DEFAULT 0,
-  strikes_from INTEGER NOT NULL DEFAULT 0,
   rnd REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS members_rnd ON members(status, rnd);
@@ -45,6 +42,7 @@ CREATE TABLE IF NOT EXISTS letters (
   sent_at INTEGER NOT NULL,
   seen_at INTEGER,
   folder TEXT,                         -- inbox | promotions | spam
+  auth TEXT,                           -- what the receiving provider said, e.g. "spf=pass dkim=pass dmarc=pass"
   PRIMARY KEY (match_id, seq)
 );
 CREATE INDEX IF NOT EXISTS letters_from ON letters(from_id, sent_at);

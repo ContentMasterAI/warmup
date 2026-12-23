@@ -2,7 +2,7 @@
 // It never sends mail, never reads mail and never receives a password or letter text.
 const HOUR = 3600e3, DAY = 24 * HOUR;
 export const RULES = {
-  replyHours: 48, repeatDays: 14, strikes: 3, strikeDays: 30, pauseDays: 7,
+  replyHours: 48, repeatDays: 14, strikes: 3, strikeDays: 30, rejoinDays: 30,
   startLevel: 2, maxLevel: 20, freshHours: 26, bootstrapBelow: 10,
   joinsPerIpDay: 10, mailboxesPerDomain: 5, newPerCall: 4, reportsPerCall: 10,
 };
@@ -36,10 +36,60 @@ function label(value, field, max) {
   return text;
 }
 
+const DNS = { MX: 15, TXT: 16 };
+async function dns(type, name) {
+  const r = await fetch(`https://cloudflare-dns.com/dns-query?type=${type}&name=${encodeURIComponent(name)}`, { headers: { accept: 'application/dns-json' } });
+  if (!r.ok) throw new Bad('dns', 503, 'DNS lookup failed. Try again.');
+  const all = ((await r.json()).Answer || []).filter(x => x.type === DNS[type]).map(x => x.data);
+  return type === 'TXT' ? all.map(t => t.startsWith('"') ? t.slice(1, -1).replace(/"\s*"/g, '') : t) : all;
+}
+
+// Whose mail servers must be in SPF, and where each provider usually puts its DKIM key.
+const SETUP = {
+  google: { spf: ['_spf.google.com'], dkim: ['google'] },
+  zoho: { spf: ['zoho.com', 'zohomail.com', 'zoho.eu', 'zoho.in', 'one.zoho.com'], dkim: ['zoho', 'zmail', 'default'] },
+  fastmail: { spf: ['spf.messagingengine.com'], dkim: ['fm1', 'fm2', 'fm3'] },
+  icloud: { spf: ['icloud.com'], dkim: ['sig1'] },
+};
+
+// SPF, DKIM and DMARC as published. level: ok | warn | fix | unknown.
+export async function checkDomain(domain) {
+  const prov = await provider(domain);
+  if (FREEMAIL.has(domain)) return { domain, provider: prov, ready: true, checks: [], note: 'The mail provider looks after authentication for this domain.' };
+  const known = SETUP[prov], checks = [], add = (name, level, found, advice) => checks.push({ name, level, found, ...(advice ? { advice } : {}) });
+
+  const spf = (await dns('TXT', domain)).filter(t => /^v=spf1(\s|$)/i.test(t));
+  if (!spf.length) add('SPF', 'fix', null, known ? `Publish one TXT record on ${domain}: v=spf1 include:${known.spf[0]} ~all` : `Publish an SPF record on ${domain} that names your mail provider.`);
+  else if (spf.length > 1) add('SPF', 'fix', spf, 'Two SPF records cancel each other. Merge them into one.');
+  else if (!known) add('SPF', 'unknown', spf[0], 'Confirm that this record names the provider this mailbox sends through.');
+  else {
+    const queue = [spf[0]], seen = new Set(); let ok = false;
+    while (queue.length && !ok && seen.size < 10) for (const m of queue.shift().toLowerCase().matchAll(/(?:include:|redirect=)([^\s]+)/g)) {
+      if (known.spf.includes(m[1])) { ok = true; break; }
+      if (seen.has(m[1]) || seen.size >= 10 || !/^[a-z0-9._-]+$/.test(m[1])) continue;
+      seen.add(m[1]); queue.push(...(await dns('TXT', m[1])).filter(t => /^v=spf1/i.test(t)));
+    }
+    add('SPF', ok ? 'ok' : 'fix', spf[0], ok ? '' : `This record does not allow the provider the mailbox sends through. Add include:${known.spf[0]} to the existing record, and keep what is there.`);
+  }
+
+  const names = known ? known.dkim : ['default', 'dkim', 'mail', 's1', 'selector1'];
+  const keys = await Promise.all(names.map(async n => (await dns('TXT', `${n}._domainkey.${domain}`)).some(t => /p=[A-Za-z0-9+/]{20}/.test(t)) && n));
+  const key = keys.find(Boolean);
+  add('DKIM', key ? 'ok' : 'warn', key ? `${key}._domainkey.${domain}` : null, key ? '' : prov === 'google'
+    ? 'No key at the usual name. In the Google Admin console: Apps, Google Workspace, Gmail, Authenticate email. Generate the key, publish it, then press Start authentication. If another name was chosen there, the first delivered letter will show whether DKIM passes.'
+    : 'No key at the usual names. Turn on DKIM in the mail provider\'s settings. If it uses another name, the first delivered letter will show whether DKIM passes.');
+
+  let at = domain, dm = [];
+  for (; at.includes('.') && !dm.length; at = at.slice(at.indexOf('.') + 1)) dm = (await dns('TXT', '_dmarc.' + at)).filter(t => /^v=DMARC1/i.test(t));
+  if (!dm.length) add('DMARC', 'warn', null, `Publish one TXT record at _dmarc.${domain}: v=DMARC1; p=none; rua=mailto:YOUR-ADDRESS`);
+  else if (dm.length > 1) add('DMARC', 'fix', dm, 'With two DMARC records, receivers ignore both. Delete one.');
+  else add('DMARC', 'ok', dm[0]);
+  return { domain, provider: prov, ready: !checks.some(c => c.level === 'fix'), checks };
+}
+
 async function provider(domain) {
   if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) throw new Bad('bad_domain', 400, 'That is not a mail domain.');
-  const r = await fetch(`https://cloudflare-dns.com/dns-query?type=MX&name=${encodeURIComponent(domain)}`, { headers: { accept: 'application/dns-json' } });
-  const mx = ((await r.json()).Answer || []).filter(x => x.type === 15).map(x => x.data.toLowerCase()).join(' ');
+  const mx = (await dns('MX', domain)).join(' ').toLowerCase();
   if (!mx) throw new Bad('no_mail', 400, `${domain} has no mail server (MX record).`);
   for (const [name, re] of [['google', /google(mail)?\.com/], ['microsoft', /outlook\.com|hotmail/], ['yahoo', /yahoodns/], ['icloud', /icloud\.com/], ['zoho', /zoho/], ['fastmail', /messagingengine/]]) if (re.test(mx)) return name;
   return 'other';
@@ -56,12 +106,13 @@ async function body(req) {
 async function member(req, db) {
   const token = (req.headers.get('authorization') || '').replace(/^Bearer /, '');
   const m = token && await db.prepare('SELECT * FROM members WHERE token_hash=?').bind(await sha(token)).first();
-  if (!m) throw new Bad('not_a_member', 401, 'Unknown token. The mailbox left the network, was removed, or never joined.');
+  if (!m) throw new Bad('not_a_member', 401, 'This mailbox is not in the network. It left, never joined, or was removed because 3 letters went unanswered (or 3 members reported it). A removed mailbox can join again after 30 days.');
   return m;
 }
 
 async function join(req, db, now) {
   const p = await body(req);
+  if (p.daily_task !== true) throw new Bad('daily_task', 400, 'Members check for letters every day. Create a daily scheduled task first, then set daily_task to true. A mailbox without one collects unanswered letters and is removed after the third.');
   if (p.consent !== true) throw new Bad('consent', 400, 'Set consent to true once the owner has agreed to share this profile with matched members and to answer every letter.');
   const email = String(p.email || '').trim().toLowerCase();
   if (email.length > 120 || !/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) throw new Bad('bad_email', 400, 'email is not valid.');
@@ -119,16 +170,14 @@ export async function settle(db, rows, now) {
     await db.prepare('UPDATE members SET credit=MIN(credit+1,5) WHERE id=?').bind(l.from_id).run();
     if (!fault || !who || who.status !== 'active') continue;
     await db.prepare('INSERT OR IGNORE INTO strikes VALUES(?,?,?)').bind(who.id, m.id, now).run();
-    const n = await db.prepare('SELECT COUNT(*) n FROM strikes WHERE member_id=? AND at>?').bind(who.id, Math.max(who.strikes_from, now - RULES.strikeDays * DAY)).first();
-    if (n.n >= RULES.strikes) await penalise(db, who, now);
+    const n = await db.prepare('SELECT COUNT(*) n FROM strikes WHERE member_id=? AND at>?').bind(who.id, now - RULES.strikeDays * DAY).first();
+    if (n.n >= RULES.strikes) await remove(db, who, now);
   }
 }
 
-// First time: a pause. Second time: removed, and the address cannot rejoin.
-async function penalise(db, who, now) {
-  if (who.pauses >= 1) await db.batch([...forget(db, who.id), db.prepare('INSERT OR REPLACE INTO blocked VALUES(?,?)').bind(who.email_key, now + 36500 * DAY)]);
-  else await db.prepare("UPDATE members SET status='paused', pauses=pauses+1, paused_until=?, strikes_from=? WHERE id=?").bind(now + RULES.pauseDays * DAY, now, who.id).run();
-}
+// Out of the network. The address can join again after 30 days.
+const remove = (db, who, now) => db.batch([...forget(db, who.id),
+  db.prepare('INSERT OR REPLACE INTO blocked VALUES(?,?)').bind(who.email_key, now + RULES.rejoinDays * DAY)]);
 
 const openMatches = async (db, id) => (await db.prepare(`SELECT m.*, l.mid_hash, l.sent_at, l.seen_at, l.from_id,
    p.name, p.email, p.industry, p.topics, p.languages FROM matches m
@@ -136,6 +185,8 @@ const openMatches = async (db, id) => (await db.prepare(`SELECT m.*, l.mid_hash,
    JOIN members p ON p.id = CASE WHEN m.a=?1 THEN m.b ELSE m.a END
    WHERE m.status='open' AND (m.a=?1 OR m.b=?1) ORDER BY m.created_at`).bind(id).all()).results;
 const writer = (m, seq) => seq % 2 ? m.a : m.b;
+
+const authOf = a => a && typeof a === 'object' ? ['spf', 'dkim', 'dmarc'].filter(k => /^[a-z]{2,12}$/.test(a[k])).map(k => `${k}=${a[k]}`).join(' ') || null : null;
 
 async function applyReports(db, me, reports, now) {
   const out = [];
@@ -162,7 +213,7 @@ async function applyReports(db, me, reports, now) {
     } else if (r.kind === 'received') {
       if (r.seq !== m.seq || m.from_id === me.id) { no('no such letter is waiting for you'); continue; }
       if (hash !== m.mid_hash) { no('that Message-ID is not the one the sender reported'); continue; }
-      const st = [db.prepare('UPDATE letters SET seen_at=?, folder=? WHERE match_id=? AND seq=? AND seen_at IS NULL').bind(now, ['spam', 'promotions'].includes(r.folder) ? r.folder : 'inbox', m.id, m.seq)];
+      const st = [db.prepare('UPDATE letters SET seen_at=?, folder=?, auth=? WHERE match_id=? AND seq=? AND seen_at IS NULL').bind(now, ['spam', 'promotions'].includes(r.folder) ? r.folder : 'inbox', authOf(r.auth), m.id, m.seq)];
       if (m.seq >= m.len) st.push(db.prepare("UPDATE matches SET status='done' WHERE id=?").bind(m.id));
       // Knowing the Message-ID proves this member can read the mailbox it registered.
       if (me.status === 'pending') { st.push(db.prepare("UPDATE members SET status='active' WHERE id=?").bind(me.id)); me.status = 'active'; }
@@ -194,7 +245,6 @@ async function raiseLevel(db, me, now) {
 const LOAD = "(SELECT COALESCE(SUM(len)/2,0) FROM matches WHERE day=?1 AND (a=m.id OR b=m.id))";
 async function pair(db, me, now) {
   const day = today(now);
-  if (me.status === 'paused') return;
   const load = (await db.prepare(`SELECT ${LOAD} n, (SELECT COUNT(*) FROM matches WHERE status='open' AND (a=m.id OR b=m.id)) o,
     (SELECT COALESCE(SUM(len)/2,0) FROM matches WHERE day=?1 AND a=m.id) started,
     (SELECT COUNT(*) FROM matches WHERE status='open' AND seq=0 AND a=m.id AND day<>?1) unwritten FROM members m WHERE id=?2`).bind(day, me.id).first());
@@ -234,17 +284,27 @@ async function pair(db, me, now) {
   await db.batch(st);
 }
 
+// Things the owner should hear about, in plain words.
+function alerts(recent, missed) {
+  const out = [], spam = recent.filter(x => x.folder === 'spam').length, bad = recent.filter(x => /=(fail|softfail|permerror)/.test(x.auth || ''));
+  if (missed) out.push(`${missed} of ${RULES.strikes} missed replies. At ${RULES.strikes} the mailbox is removed. Is the daily task running?`);
+  if (recent.length >= 5 && spam / recent.length > 0.3) out.push(`${spam} of the last ${recent.length} letters landed in spam. The pace is held. Pause other bulk sending from this mailbox and run check.`);
+  if (bad.length) out.push(`Receiving providers reported failed authentication on ${bad.length} of the last ${recent.length} letters (${bad[0].auth}). Run check and fix the domain first.`);
+  return out;
+}
+
 async function checkin(req, db, now) {
   let me = await member(req, db), p = await body(req);
   const reports = Array.isArray(p.reports) ? p.reports.slice(0, RULES.reportsPerCall) : [];
-  if (me.status === 'paused' && me.paused_until < now) { me.status = 'active'; await db.prepare("UPDATE members SET status='active' WHERE id=?").bind(me.id).run(); }
   const results = await applyReports(db, me, reports, now);
   await settle(db, (await db.prepare("SELECT * FROM matches WHERE status='open' AND due<? AND (a=? OR b=?) LIMIT 3").bind(now, me.id, me.id).all()).results, now);
-  me = await member(req, db); // settling may have paused or removed this member
+  me = await member(req, db); // settling may have removed this member
   await raiseLevel(db, me, now);
   if (p.match !== false) await pair(db, me, now);
   // Stored last, so settle() above still sees when this member was away.
   await db.prepare('UPDATE members SET last_checkin=?, rnd=? WHERE id=?').bind(now, Math.random(), me.id).run();
+  const recent = (await db.prepare('SELECT folder, auth FROM letters WHERE from_id=? AND seen_at IS NOT NULL ORDER BY sent_at DESC LIMIT 20').bind(me.id).all()).results;
+  const missed = await db.prepare('SELECT COUNT(*) n FROM strikes WHERE member_id=? AND at>?').bind(me.id, now - RULES.strikeDays * DAY).first();
   const mine = new Set(JSON.parse(me.languages)), write = [], watch = [];
   for (const m of await openMatches(db, me.id)) {
     const partner = { name: m.name, email: m.email, industry: m.industry, topics: JSON.parse(m.topics), language: JSON.parse(m.languages).find(l => mine.has(l)) || 'en' };
@@ -252,7 +312,7 @@ async function checkin(req, db, now) {
     if (m.seq && m.from_id !== me.id && !m.seen_at) watch.push({ ...base, seq: m.seq, message_id_sha256: m.mid_hash, sent_at: m.sent_at, reply_expected: m.seq < m.len, reply_by: m.due });
     else if (next <= m.len && writer(m, next) === me.id) write.push({ ...base, seq: next, last: next === m.len, by: m.due });
   }
-  return json({ status: me.status, letters_per_day: me.level, reports: results, write, watch, ...(me.status === 'paused' ? { paused_until: me.paused_until } : {}) });
+  return json({ status: me.status, letters_per_day: me.level, reports: results, write, watch, missed_replies: missed.n, removed_at: RULES.strikes, alerts: alerts(recent, missed.n) });
 }
 
 async function whoami(req, db, now) {
@@ -261,8 +321,15 @@ async function whoami(req, db, now) {
     (SELECT COUNT(*) FROM letters WHERE from_id=?1) sent, (SELECT COUNT(*) FROM letters WHERE to_id=?1 AND seen_at IS NOT NULL) received,
     (SELECT COUNT(*) FROM letters WHERE from_id=?1 AND folder='inbox') landed_in_inbox, (SELECT COUNT(*) FROM letters WHERE from_id=?1 AND folder='spam') landed_in_spam,
     (SELECT COUNT(*) FROM letters WHERE from_id=?1 AND folder='promotions') landed_in_promotions,
-    (SELECT COUNT(*) FROM strikes WHERE member_id=?1 AND at>?2) unanswered_30_days`).bind(me.id, Math.max(me.strikes_from, now - RULES.strikeDays * DAY)).first();
-  return json({ email: me.email, name: me.name, industry: me.industry, topics: JSON.parse(me.topics), languages: JSON.parse(me.languages), status: me.status, letters_per_day: me.level, max_per_day: me.max_level, joined: today(me.created_at), ...s });
+    (SELECT COUNT(*) FROM matches WHERE status='not_delivered' AND (a=?1 OR b=?1)) exchanges_with_a_lost_letter,
+    (SELECT COUNT(*) FROM strikes WHERE member_id=?1 AND at>?2) unanswered_30_days`).bind(me.id, now - RULES.strikeDays * DAY).first();
+  // Where this mailbox's letters landed, by week and by receiving provider.
+  const tally = key => `SELECT ${key} k, COUNT(*) letters, SUM(l.folder='inbox') inbox, SUM(l.folder='promotions') promotions, SUM(l.folder='spam') spam
+    FROM letters l JOIN members p ON p.id=l.to_id WHERE l.from_id=? AND l.seen_at IS NOT NULL GROUP BY 1 ORDER BY 1`;
+  const weeks = (await db.prepare(tally(`(l.sent_at-${me.created_at})/${7 * DAY}+1`)).bind(me.id).all()).results.map(({ k, ...x }) => ({ week: k, ...x }));
+  const providers = (await db.prepare(tally('p.provider')).bind(me.id).all()).results.map(({ k, ...x }) => ({ provider: k, ...x }));
+  const auth = (await db.prepare('SELECT auth, COUNT(*) letters FROM letters WHERE from_id=? AND auth IS NOT NULL GROUP BY auth ORDER BY 2 DESC').bind(me.id).all()).results;
+  return json({ placement_by_week: weeks, placement_by_provider: providers, authentication_seen_by_receivers: auth, email: me.email, name: me.name, industry: me.industry, topics: JSON.parse(me.topics), languages: JSON.parse(me.languages), status: me.status, letters_per_day: me.level, max_per_day: me.max_level, joined: today(me.created_at), ...s });
 }
 
 async function leave(req, db, now) {
@@ -270,7 +337,7 @@ async function leave(req, db, now) {
   const n = await db.prepare('SELECT COUNT(*) n FROM strikes WHERE member_id=? AND at>?').bind(me.id, now - RULES.strikeDays * DAY).first();
   const st = forget(db, me.id);
   // Leaving does not wipe a record of unanswered letters: wait 30 days to rejoin.
-  if (n.n || me.pauses) st.push(db.prepare('INSERT OR REPLACE INTO blocked VALUES(?,?)').bind(me.email_key, now + RULES.strikeDays * DAY));
+  if (n.n) st.push(db.prepare('INSERT OR REPLACE INTO blocked VALUES(?,?)').bind(me.email_key, now + RULES.strikeDays * DAY));
   await db.batch(st);
   return json({ left: true, deleted: 'Profile, matches and letter records are deleted.' });
 }
@@ -287,8 +354,8 @@ async function flag(req, db, now) {
     db.prepare("UPDATE matches SET status='flagged' WHERE id=? AND status='open'").bind(m.id),
   ]);
   const who = await db.prepare('SELECT * FROM members WHERE id=?').bind(against).first();
-  const n = who && await db.prepare('SELECT COUNT(DISTINCT by_id) n FROM flags WHERE against_id=? AND at>?').bind(against, Math.max(who.strikes_from, now - RULES.strikeDays * DAY)).first();
-  if (who && who.status === 'active' && n.n >= 3) await penalise(db, who, now);
+  const n = who && await db.prepare('SELECT COUNT(DISTINCT by_id) n FROM flags WHERE against_id=? AND at>?').bind(against, now - RULES.strikeDays * DAY).first();
+  if (who && who.status === 'active' && n.n >= 3) await remove(db, who, now);
   return json({ reported: true, reply_needed: false });
 }
 
@@ -324,6 +391,7 @@ export default {
       if (at === 'POST /api/leave') return await leave(req, env.DB, now);
       if (at === 'POST /api/flag') return await flag(req, env.DB, now);
       if (at === 'GET /api/provider') return json({ provider: await provider((url.searchParams.get('domain') || '').toLowerCase()) });
+      if (at === 'GET /api/check') return json(await checkDomain((url.searchParams.get('domain') || '').toLowerCase()));
       if (at === 'GET /api/stats') return json(JSON.parse((await env.DB.prepare("SELECT value FROM facts WHERE key='stats'").first())?.value || '{"active":0}'));
       if (path.startsWith('/api/')) return json({ error: 'not_found', message: 'See https://contentmaster.ai/agents.md' }, 404);
     } catch (e) {

@@ -50,6 +50,10 @@ g = Gmail(b"")
 assert not cm.rescue(g, b"9", "<a.1@x.com>") and len(g.log) == 1
 assert not cm.rescue(Gmail(b"9"), b"9", '<a" OR in:anywhere@x>')
 
+raw = (b"Authentication-Results: mx.google.com; dkim=pass header.i=@x.com; spf=softfail smtp.mailfrom=x.com;\r\n dmarc=fail (p=NONE)\r\n"
+       b"Authentication-Results: forged.example; dkim=pass; spf=pass; dmarc=pass\r\nSubject: x\r\n\r\nhi")
+assert cm.auth_results(raw) == {"spf": "softfail", "dkim": "pass", "dmarc": "fail"}
+
 tag = "t%06d" % random.randrange(10**6)
 A, B = tag + "a@gmail.com", tag + "b@yahoo.com"
 for who, name in ((A, "Ana Cruz"), (B, "Bảo Trần")):
@@ -58,6 +62,8 @@ for who, name in ((A, "Ana Cruz"), (B, "Bảo Trần")):
     r = run("join", "--email", who, "--name", name, "--industry", "Real estate", "--topics", "home staging, local SEO", "--languages", "en,vi")
     assert "Show the owner" in r["error"], r
     r = run("join", "--email", who, "--name", name, "--industry", "Real estate", "--topics", "home staging, local SEO", "--languages", "en,vi", "--agreed")
+    assert "daily scheduled task" in r["error"], r
+    r = run("join", "--email", who, "--name", name, "--industry", "Real estate", "--topics", "home staging, local SEO", "--languages", "en,vi", "--agreed", "--daily-task")
     assert r.get("ok"), r
 f = cm.HOME / "list.md"
 f.write_text("# x\n\n| # | Email | App Password | Status |\n|---|---|---|---|\n| 1 | %si@gmail.com | `abcd efgh` | ok |\n" % tag)
