@@ -9,6 +9,9 @@
   ],
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true, "not_found_handling": "404-page" },
   "d1_databases": [{ "binding": "DB", "database_name": "contentmaster-warmup", "database_id": "adcd7faa-7604-4aaf-8b67-0c7c6e24153d" }],
+  // New-member notices to the operator. Set the secrets NOTIFY_TO (a verified destination address)
+  // and NOTIFY_FROM (an address on a domain enabled for Email Sending) to turn them on.
+  "send_email": [{ "name": "EMAIL" }],
   "triggers": { "crons": ["*/15 * * * *"] },
   "observability": { "enabled": true }
 }

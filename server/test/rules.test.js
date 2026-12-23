@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import worker, { checkDomain, sha, canonical, housekeeping } from '../src/index.js';
+import worker, { checkDomain, sha, canonical, housekeeping, announce } from '../src/index.js';
 
 const zone = {
   '_spf.google.com': ['v=spf1 ip4:1.2.3.0/24 ~all'], 'relay.example': ['v=spf1 include:_spf.google.com ~all'],
@@ -197,4 +197,18 @@ test('everyone checking in at the same moment stays within pace', async () => {
   assert.ok(loads.reduce((s, x) => s + x, 0) / 40 >= 3, 'still busy: ' + loads);
   const twice = v.raw.prepare('SELECT COUNT(*) n FROM matches x JOIN matches y ON x.id<y.id AND min(x.a,x.b)=min(y.a,y.b) AND max(x.a,x.b)=max(y.a,y.b)').get().n;
   assert.equal(twice, 0, 'a pair met twice');
+});
+
+test('the operator hears about each new mailbox once, and a failed email is retried', async () => {
+  const w = world(), sent = []; let down = false;
+  const env = { DB: w.DB, NOTIFY_TO: 'op@example.com', NOTIFY_FROM: 'news@example.com', EMAIL: { send: async m => { if (down) throw new Error('down'); sent.push(m); } } };
+  await announce({ DB: w.DB }, w.now); await announce(env, w.now);
+  assert.equal(sent.length, 0, 'nobody joined');
+  await w.join('a@gmail.com'); await w.join('b@gmail.com'); w.now += 9e5;
+  await announce(env, w.now); await announce(env, w.now);
+  assert.equal(sent.length, 1); assert.match(sent[0].subject, /2 new mailboxes/); assert.match(sent[0].text, /a@gmail\.com[\s\S]*b@gmail\.com/);
+  await w.join('c@gmail.com'); w.now += 9e5; down = true;
+  await assert.rejects(announce(env, w.now));
+  down = false; await announce(env, w.now); await announce(env, w.now);
+  assert.equal(sent.length, 2); assert.match(sent[1].subject, /1 new mailbox joined/); assert.ok(!sent[1].text.includes('a@gmail.com'));
 });

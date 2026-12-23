@@ -389,6 +389,21 @@ export async function housekeeping(db, now) {
   ]);
 }
 
+// Tell the operator who joined since the last notice, in one email. Runs with the scheduled job,
+// so a burst of joins is one message. Without the settings (see wrangler.jsonc) it does nothing.
+export async function announce(env, now) {
+  if (!env.EMAIL || !env.NOTIFY_TO || !env.NOTIFY_FROM) return;
+  const db = env.DB, last = Number((await db.prepare("SELECT value FROM facts WHERE key='announced'").first())?.value || 0);
+  const rows = (await db.prepare('SELECT name, email, industry, topics, languages, status, created_at FROM members WHERE created_at>? AND created_at<=? ORDER BY created_at LIMIT 50').bind(last, now).all()).results;
+  if (!rows.length) return;
+  const total = await db.prepare("SELECT COUNT(*) n, COALESCE(SUM(status='active'),0) active FROM members").first();
+  const text = rows.map(m => `${m.name} <${m.email}>\n  ${m.industry}: ${JSON.parse(m.topics).join(', ')} (${JSON.parse(m.languages).join(', ')})\n  Joined ${new Date(m.created_at).toISOString().slice(0, 16).replace('T', ' ')} UTC, ${m.status === 'active' ? 'mailbox confirmed' : 'mailbox not confirmed yet'}`).join('\n\n')
+    + `\n\nThe network now has ${total.n} mailboxes, ${total.active} of them confirmed.\nhttps://contentmaster.ai/api/stats`;
+  await env.EMAIL.send({ to: env.NOTIFY_TO, from: { email: env.NOTIFY_FROM, name: 'ContentMaster' }, subject: `ContentMaster: ${rows.length} new ${rows.length === 1 ? 'mailbox' : 'mailboxes'} joined`, text });
+  // Saved only after the email was accepted, so a failed one is tried again next time.
+  await db.prepare("INSERT OR REPLACE INTO facts VALUES('announced',?)").bind(String(rows.at(-1).created_at)).run();
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url), path = url.pathname, now = env.TEST_NOW ? env.TEST_NOW() : Date.now();
@@ -416,5 +431,8 @@ export default {
     if (path === '/' && !accept.includes('text/html')) return env.ASSETS.fetch(new URL('/agents.md', url));
     return env.ASSETS.fetch(req);
   },
-  async scheduled(_event, env) { await housekeeping(env.DB, Date.now()); },
+  async scheduled(_event, env) {
+    await housekeeping(env.DB, Date.now());
+    await announce(env, Date.now());
+  },
 };

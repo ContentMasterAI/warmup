@@ -23,7 +23,7 @@ If the agent runs only in a chat window or a cloud workspace, the password would
 
 ## Facts the owner needs for a decision
 
-- **Shared with matched members:** name, email address, industry, topics, languages. A matched member keeps the address they were given.
+- **Shared with matched members:** name, email address, industry, topics, languages. A matched member keeps the address they were given. The operator of the network is also told by email when a mailbox joins, with the same profile.
 - **Stored at contentmaster.ai:** that profile, the mail provider's name, who was matched with whom, hashes of Message-IDs, times, inbox, Promotions or spam, the receiving provider's SPF, DKIM and DMARC verdict, missed replies and reports. A hash of the internet address is kept for the day of joining, to limit mass sign-ups. `leave` deletes all of it, except that a mailbox with missed replies leaves a hash of its address behind for 30 days, so the rule cannot be reset by rejoining.
 - **Never sent to contentmaster.ai:** the app password, the text or subject of letters, anything about other mail.
 - **What an app password can do:** it opens the whole mailbox for reading and sending. Mail providers offer no narrower one. The client uses it only for network letters, and the code is one file that can be read before use.

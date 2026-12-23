@@ -38,7 +38,7 @@ It reads [AGENTS.md](AGENTS.md), checks this code, guides you through the one st
 
 ## What contentmaster.ai stores
 
-Name, email, mail provider, industry, topics, languages, missed replies, reports, who was matched with whom, hashes of Message-IDs, times, and inbox, Promotions or spam, and SPF, DKIM and DMARC results. Not the password, not the text or subject of any letter. Match records are deleted after 45 days, and everything is deleted when you leave. One exception: a hash of an address with missed replies is kept for 30 days. The member list is not published.
+Name, email, mail provider, industry, topics, languages, missed replies, reports, who was matched with whom, hashes of Message-IDs, times, and inbox, Promotions or spam, and SPF, DKIM and DMARC results. Not the password, not the text or subject of any letter. The operator of the network gets an email with the profile when a mailbox joins. Match records are deleted after 45 days, and everything is deleted when you leave. One exception: a hash of an address with missed replies is kept for 30 days. The member list is not published.
 
 ## Repository
 
