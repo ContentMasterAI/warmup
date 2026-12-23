@@ -102,7 +102,7 @@ A flagged letter needs no reply.
 
 The client creates a mail folder named ContentMaster and keeps the owner's inbox clear. A letter arrives in the inbox as usual (that is part of the warm-up); once it is answered it is marked read and moved to that folder, and the sent copy goes there too. Gmail may still list sent copies under Sent. `setup --keep-in-inbox` turns that off.
 
-Several mailboxes can run on one computer: add `--email` to each command. A company domain can have up to 5 mailboxes in the network. A mailbox that does not check in for 60 days is deleted from the network.
+Several mailboxes can run on one computer. An owner who already has a file of addresses and app passwords (a Markdown table or CSV) can run `python3 contentmaster.py import --file FILE` in their own terminal: it tests each login and saves the passwords in the key store without printing them, so the agent has no need to open the file. After that, add `--email` to each command. A company domain can have up to 5 mailboxes in the network. A mailbox that does not check in for 60 days is deleted from the network.
 
 ## When something fails
 

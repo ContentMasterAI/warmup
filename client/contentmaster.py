@@ -16,7 +16,7 @@ from email.message import EmailMessage
 from email.utils import format_datetime, formataddr, make_msgid
 from pathlib import Path
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 SERVER = "https://contentmaster.ai"
 HOME = Path.home() / ".contentmaster"
 SERVICE = "contentmaster-warmup"
@@ -342,11 +342,39 @@ def file_sent(box, names, st):
 
 
 # ---------- commands ----------
+def cmd_import(a):
+    """For an owner with many mailboxes: a Markdown table or CSV with Email and Password columns."""
+    rows, head, done = [], None, []
+    for line in Path(a.file).expanduser().read_text(encoding="utf-8-sig").splitlines():
+        cells = [c.strip().strip("`") for c in (line.strip().strip("|").split("|") if line.strip().startswith("|") else line.split(","))]
+        low = [c.lower() for c in cells]
+        if head is None:
+            mail = [i for i, c in enumerate(low) if c in ("email", "address", "mailbox")]
+            word = [i for i, c in enumerate(low) if "password" in c]
+            head = (mail[0], word[0]) if mail and word else None
+        elif len(cells) > max(head) and "@" in cells[head[0]]:
+            rows.append((cells[head[0]].lower(), cells[head[1]]))
+    if not rows:
+        raise Stop("No table with Email and Password columns found in that file.")
+    for addr, pw in rows:
+        print("checking", addr, file=sys.stderr, flush=True)
+        try:
+            connect(addr, None, None, None, True, pw)
+            done.append({"email": addr, "ready": True})
+        except Stop as e:
+            done.append({"email": addr, "ready": False, "why": str(e)})
+    return {"mailboxes": done, "ready": sum(x["ready"] for x in done),
+            "next": "The passwords are now in this computer's key store. The file still holds them in plain text; the owner can delete it."}
+
+
 def cmd_setup(a):
     addr = a.email.strip().lower()
     if "@" not in addr:
         raise Stop("--email must be a full address.")
-    imap, smtp = a.imap, a.smtp
+    return connect(addr, a.imap, a.smtp, a.user, not a.keep_in_inbox)
+
+
+def connect(addr, imap, smtp, user, tidy, pw=None):
     if not (imap and smtp):
         p = api("GET", "/api/provider?domain=" + addr.split("@")[1])["provider"]
         if p == "microsoft":
@@ -355,8 +383,8 @@ def cmd_setup(a):
             raise Stop("Unknown mail provider. Look up its server names and pass --imap HOST --smtp HOST.")
         imap, smtp = imap or HOSTS[p][0], smtp or HOSTS[p][1]
     st = load(addr, joined=False) if state_file(addr).exists() else {"email": addr, "threads": {}, "unreported": []}
-    st.update(user=a.user or addr, imap=imap, smtp=smtp, tidy=not a.keep_in_inbox)
-    pw = ask_password(addr, (imap, smtp))
+    st.update(user=user or addr, imap=imap, smtp=smtp, tidy=tidy)
+    pw = pw or ask_password(addr, (imap, smtp))
     if "gmail" in imap or "yahoo" in imap:
         pw = re.sub(r"\s", "", pw)
     box = open_imap(st, pw)
@@ -576,6 +604,9 @@ def main(argv=None):
     s.add_argument("--smtp", help="HOST[:PORT]")
     s.add_argument("--user", help="login name, if it is not the address")
     s.add_argument("--keep-in-inbox", action="store_true", help="do not file answered letters in the ContentMaster folder")
+    s = sub.add_parser("import", help="For many mailboxes: the owner runs this once with a file of addresses and app passwords.")
+    s.set_defaults(fn=cmd_import)
+    s.add_argument("--file", required=True, help="Markdown table or CSV with Email and Password columns")
     s = add("join", cmd_join, "Join the network with a profile that matched members can see.")
     s.add_argument("--name", required=True)
     s.add_argument("--industry", required=True)

@@ -59,6 +59,12 @@ for who, name in ((A, "Ana Cruz"), (B, "Bảo Trần")):
     assert "Show the owner" in r["error"], r
     r = run("join", "--email", who, "--name", name, "--industry", "Real estate", "--topics", "home staging, local SEO", "--languages", "en,vi", "--agreed")
     assert r.get("ok"), r
+f = cm.HOME / "list.md"
+f.write_text("# x\n\n| # | Email | App Password | Status |\n|---|---|---|---|\n| 1 | %si@gmail.com | `abcd efgh` | ok |\n" % tag)
+hosts, cm.HOSTS = cm.HOSTS, {"google": ("127.0.0.1:3993", "127.0.0.1:3465")}
+r = run("import", "--file", str(f))
+assert r["ready"] == 1 and "abcd" not in json.dumps(r) and vault.pop(tag + "i@gmail.com"), r
+cm.HOSTS = hosts; cm.state_file(tag + "i@gmail.com").unlink()
 b = box(B); b.create("Junk"); b.logout()
 
 # This test server keeps no Sent copies, so save one the way Gmail does.
