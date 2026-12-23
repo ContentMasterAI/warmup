@@ -22,6 +22,8 @@ const H = 3600e3, D = 24 * H;
 function world() {
   const raw = new DatabaseSync(':memory:'); raw.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
   let queries = 0;
+  // With w.slow set, answers take a moment, so requests made together overlap as they do live.
+  const lag = async () => { if (w.slow) for (let i = Math.ceil(Math.random() * 3); i; i--) await new Promise(done => setImmediate(done)); };
   const DB = {
     prepare(sql) {
       let args = [];
@@ -30,10 +32,10 @@ function world() {
         const named = /\?\d/.test(sql); const a = named ? [Object.fromEntries(args.map((v, i) => ['?' + (i + 1), v]).filter(([k]) => new RegExp('\\' + k + '(?!\\d)').test(sql)))] : args;
         if (kind === 'all') return { results: s.all(...a) }; if (kind === 'first') return s.get(...a) ?? null;
         return { meta: { changes: Number(s.run(...a).changes) } }; };
-      const o = { bind(...a) { args = a; return o; }, all: async () => run('all'), first: async () => run('first'), run: async () => run('run'), go: () => run('run') };
+      const o = { bind(...a) { args = a; return o; }, all: async () => { await lag(); return run('all'); }, first: async () => { await lag(); return run('first'); }, run: async () => { await lag(); return run('run'); }, go: () => run('run') };
       return o;
     },
-    async batch(list) { return list.map(s => s.go()); },
+    async batch(list) { await lag(); return list.map(s => s.go()); },
   };
   const w = { now: Date.parse('2026-12-24T06:00:00Z'), raw, DB, peak: 0 };
   w.call = async (method, path, data, token) => {
@@ -173,4 +175,26 @@ test('leaving deletes the member everywhere; three reports remove a pitcher', as
   assert.equal(seen.size, 3); assert.equal(w.row(all[2]), undefined);
   await housekeeping(w.DB, w.now);
   assert.ok((await w.call('GET', '/api/stats')).active >= 9);
+});
+
+test('everyone checking in at the same moment stays within pace', async () => {
+  const w = world(), fresh = [];
+  for (let i = 0; i < 9; i++) fresh.push(await w.join(`n${i}@gmail.com`));
+  for (const m of fresh) await w.call('POST', '/api/checkin', { reports: [], match: false }, m.token);
+  w.slow = true;
+  await Promise.all(fresh.map(m => w.check(m)));
+  const most = sql => Math.max(0, ...w.raw.prepare(sql).all().map(r => r.n));
+  assert.ok(most('SELECT COUNT(*) n FROM members') === 9 && most('SELECT COUNT(*) n FROM matches') >= 3, 'newcomers still get partners');
+  assert.equal(most("SELECT COUNT(x.id) n FROM members m JOIN matches x ON x.a=m.id OR x.b=m.id GROUP BY m.id"), 1, 'one first exchange per newcomer');
+
+  const v = world(), all = await grown(v, 40, 2);
+  v.now = Date.parse('2026-12-27T09:00:00Z');
+  v.raw.exec("UPDATE members SET level=6, level_day='2026-12-27', credit=0");
+  v.slow = true;
+  for (let k = 0; k < 3; k++) await Promise.all(all.map(m => v.check(m)));
+  const loads = v.raw.prepare("SELECT m.id, COALESCE(SUM(x.len)/2,0) n FROM members m LEFT JOIN matches x ON x.day='2026-12-27' AND (x.a=m.id OR x.b=m.id) GROUP BY m.id").all().map(r => r.n);
+  assert.ok(Math.max(...loads) <= 6, 'over pace: ' + Math.max(...loads));
+  assert.ok(loads.reduce((s, x) => s + x, 0) / 40 >= 3, 'still busy: ' + loads);
+  const twice = v.raw.prepare('SELECT COUNT(*) n FROM matches x JOIN matches y ON x.id<y.id AND min(x.a,x.b)=min(y.a,y.b) AND max(x.a,x.b)=max(y.a,y.b)').get().n;
+  assert.equal(twice, 0, 'a pair met twice');
 });

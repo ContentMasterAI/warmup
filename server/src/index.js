@@ -271,18 +271,28 @@ async function pair(db, me, now) {
   pool = pool.filter(c => (domainOf(c.email) !== mine.d || FREEMAIL.has(mine.d)) && JSON.parse(c.languages).some(l => mine.l.has(l)));
   const score = c => Math.random() + (c.level - c.load) / c.level + JSON.parse(c.topics).filter(t => mine.t.has(t.toLowerCase())).length + (c.industry.toLowerCase() === me.industry.toLowerCase() ? .5 : 0) + (c.provider !== me.provider ? 1 : 0) + (c.status === 'active' ? 2 : 0);
   pool = pool.map(c => [score(c), c]).sort((x, y) => y[0] - x[0]).map(x => x[1]);
-  const st = [], before = room;
+  // Many members check in at the same minute, so what was read above may be out of date. Each insert
+  // checks again, in one statement, that both sides still have room and that the pair is new.
+  const LOADOF = id => `(SELECT COALESCE(SUM(len)/2,0) FROM matches WHERE day=?5 AND (a=${id} OR b=${id}))`;
+  const claim = db.prepare(`INSERT INTO matches(id,a,b,created_at,day,len,due,status) SELECT ?1,?2,?3,?4,?5,?6,?7,'open' FROM members p
+    WHERE p.id=?3 AND ${LOADOF('?2')}=?8
+    AND CASE WHEN p.status='pending' THEN NOT EXISTS (SELECT 1 FROM matches WHERE status='open' AND (a=?3 OR b=?3)) ELSE ${LOADOF('?3')}+?6/2<=p.level END
+    AND NOT EXISTS (SELECT 1 FROM matches WHERE created_at>?9 AND ((a=?2 AND b=?3) OR (a=?3 AND b=?2)))`);
+  const before = room;
+  let made = 0, tries = 0;
   for (const c of pool) {
-    if (room <= 0 || st.length >= RULES.newPerCall) break;
+    if (room <= 0 || made >= RULES.newPerCall || tries >= 10) break;
     const newbie = me.status === 'pending' || c.status === 'pending';
     const long = !newbie && room >= 2 && c.level - c.load >= 2 && Math.random() < .5;
-    st.push(db.prepare("INSERT INTO matches(id,a,b,created_at,day,len,due,status) VALUES(?,?,?,?,?,?,?,'open')").bind(rand(8), me.id, c.id, now, day, long ? 4 : 2, now + RULES.replyHours * HOUR));
-    room -= long ? 2 : 1;
+    const size = long ? 2 : 1;
+    tries++;
+    const got = await claim.bind(rand(8), me.id, c.id, now, day, size * 2, now + RULES.replyHours * HOUR, load.n + before - room, now - RULES.repeatDays * DAY).run();
+    if (!got.meta.changes) continue;
+    made++;
+    room -= size;
   }
-  if (!st.length) return;
   const over = before - room - base;
-  if (me.status === 'active' && over > 0) st.push(db.prepare('UPDATE members SET credit=MAX(0,credit-?) WHERE id=?').bind(over, me.id));
-  await db.batch(st);
+  if (me.status === 'active' && over > 0) await db.prepare('UPDATE members SET credit=MAX(0,credit-?) WHERE id=?').bind(over, me.id).run();
 }
 
 // Things the owner should hear about, in plain words.
