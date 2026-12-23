@@ -1,0 +1,42 @@
+:root{--bg:#f5f7f8;--ink:#16212b;--mute:#54626e;--line:#d5dce1;--card:#fff;--hot:#b8331f;--on-hot:#fff;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#10171d;--ink:#e8edf0;--mute:#9fadb8;--line:#2b3741;--card:#18222a;--hot:#ff8a70;--on-hot:#1c0d09}}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:400 1.0625rem/1.6 "Be Vietnam Pro",system-ui,sans-serif}
+header,main,footer{width:min(100% - 2.5rem,72rem);margin-inline:auto}
+a{color:inherit;text-underline-offset:.2em}
+a:focus-visible,button:focus-visible{outline:3px solid var(--hot);outline-offset:3px}
+header{display:flex;justify-content:space-between;align-items:center;padding:1.25rem 0;gap:1rem}
+.brand{font-weight:700;text-decoration:none;font-size:1.125rem}
+nav{display:flex;gap:1.25rem;font-size:.9375rem}
+h1,h2,h3{text-wrap:balance;line-height:1.15;letter-spacing:-.015em}
+h1{font-size:clamp(2.5rem,1.4rem + 4.6vw,4.5rem);font-weight:700}
+h2{font-size:clamp(1.625rem,1.2rem + 1.8vw,2.5rem);font-weight:700}
+h3{font-size:1.125rem;line-height:1.35;letter-spacing:0}
+section{margin-top:clamp(4rem,9vw,7.5rem)}
+.hero{display:grid;grid-template-columns:1.25fr 1fr;gap:clamp(2rem,6vw,5rem);align-items:center;margin-top:clamp(1.5rem,5vw,4.5rem)}
+.lead{font-size:1.1875rem;color:var(--mute);margin:1.25rem 0 2rem;max-width:34em}
+.say{font-weight:500;margin-bottom:.5rem}
+.cmd{display:flex;gap:.75rem;align-items:center;background:var(--card);border:2px solid var(--ink);border-radius:.75rem;padding:.5rem .5rem .5rem 1rem;max-width:36rem}
+.cmd code{flex:1;font:500 1rem/1.4 inherit;font-family:inherit}
+button{font:700 1rem/1 inherit;font-family:inherit;background:var(--hot);color:var(--on-hot);border:0;border-radius:.5rem;padding:.95rem 1.25rem;cursor:pointer;min-width:6rem}
+button:active{transform:translateY(1px)}
+.letters blockquote{background:var(--card);border:1px solid var(--line);border-radius:.75rem;padding:1.25rem 1.4rem;margin-right:2rem}
+.letters .re{margin:.9rem 0 0 2rem;border-color:var(--hot)}
+.letters b{display:block;font-size:.875rem;color:var(--mute);font-weight:500;margin-bottom:.4rem}
+.letters .re b{color:var(--hot)}
+figcaption{font-size:.875rem;color:var(--mute);margin-top:.75rem}
+.how{display:grid;grid-template-columns:1fr 1.6fr;gap:2rem 5rem}
+ol{padding-left:1.6rem}ol li{padding:0 0 1.75rem .6rem}ol li::marker{font-weight:700;color:var(--hot)}
+ol p,.data p,dd{color:var(--mute)}
+.promise{border-left:5px solid var(--hot);padding-left:clamp(1.25rem,4vw,3rem)}
+.promise h2{max-width:20em}.promise p{max-width:62ch;margin-top:1rem;font-size:1.125rem}
+.data>div{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:.75rem;background:var(--card);margin:1.75rem 0 1rem;overflow:hidden}
+.data>div>div{padding:1.6rem}.data>div>div+div{border-left:1px solid var(--line)}
+.data ul{padding-left:1.1rem;margin-top:.6rem}.data li{padding:.2rem 0}
+dl{margin-top:1.5rem;max-width:58rem}
+dl div{display:grid;grid-template-columns:1fr 1.7fr;gap:.35rem 3rem;padding:1.1rem 0;border-top:1px solid var(--line)}
+dt{font-weight:700}
+.end h2{margin-bottom:1.5rem}.live{color:var(--mute);margin-top:1rem}
+footer{display:flex;flex-wrap:wrap;gap:.75rem 1.75rem;padding:4rem 0 3rem;font-size:.9375rem;color:var(--mute)}
+.miss{padding:20vh 0;display:grid;gap:1rem}
+@media(max-width:800px){.hero,.how,dl div{grid-template-columns:1fr}.data>div{grid-template-columns:1fr}.data>div>div+div{border-left:0;border-top:1px solid var(--line)}.letters blockquote{margin-right:0}.letters .re{margin-left:1.25rem}}

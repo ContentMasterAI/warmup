@@ -1,0 +1,14 @@
+{
+  "name": "contentmaster-warmup",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "contentmaster.ai/*", "zone_name": "contentmaster.ai" },
+    { "pattern": "www.contentmaster.ai/*", "zone_name": "contentmaster.ai" }
+  ],
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true, "not_found_handling": "404-page" },
+  "d1_databases": [{ "binding": "DB", "database_name": "contentmaster-warmup", "database_id": "adcd7faa-7604-4aaf-8b67-0c7c6e24153d" }],
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "observability": { "enabled": true }
+}
