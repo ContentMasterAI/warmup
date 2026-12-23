@@ -123,14 +123,26 @@ test('members never get the same partner twice in 14 days and stay inside their 
   assert.ok(w.peak <= 50, 'queries in one request: ' + w.peak);
 });
 
-test('three unanswered letters remove a member, who can rejoin after 30 days', async () => {
+test('three missed days remove a member, who can rejoin after 30 days', async () => {
   const w = world(), all = await grown(w, 26), bad = all[0]; let warned = 0;
-  for (let k = 0; k < 40 && w.row(bad); k++) { const c = await w.check(bad); if (c.missed_replies) warned = Math.max(warned, c.missed_replies); for (const m of all) await w.run(m, m === bad ? { answer: false } : {}); w.now += 8 * H; }
+  for (let k = 0; k < 40 && w.row(bad); k++) { const c = await w.check(bad); if (c.missed_days) warned = Math.max(warned, c.missed_days); for (const m of all) await w.run(m, m === bad ? { answer: false } : {}); w.now += 8 * H; }
   assert.equal(w.row(bad), undefined); assert.ok(warned >= 1, 'told about a miss before the third');
   assert.equal((await w.check(bad)).code, 401);
   assert.equal((await w.join(bad.email)).error, 'blocked');
   assert.ok(all.slice(1).every(m => w.row(m).status === 'active'), 'honest members are untouched');
   w.now += 31 * D; assert.ok((await w.join(bad.email)).token);
+});
+
+test('a weekend away with a full pace costs days, not letters, and does not remove', async () => {
+  const w = world(), all = await grown(w, 40, 1);
+  w.raw.exec("UPDATE members SET level=12, level_day='2026-12-24'");
+  for (let k = 0; k < 3; k++) { for (const m of all) await w.run(m); w.now += 8 * H; }
+  const away = all.slice(0, 6), rest = all.slice(6);
+  for (let k = 0; k < 8; k++) { for (const m of rest) await w.run(m); w.now += 8 * H; } // 64 hours
+  await housekeeping(w.DB, w.now);
+  let most = 0;
+  for (const m of away) { const r = await w.run(m); assert.ok(w.row(m), 'still a member'); assert.ok(r.missed_days < 3); most = Math.max(most, w.raw.prepare('SELECT COUNT(*) n FROM strikes WHERE member_id=?').get(w.row(m).id).n); }
+  assert.ok(most >= 3, 'more than two letters were missed, so counting letters would have removed someone: ' + most);
 });
 
 test('a letter that never arrives is not the receiver\'s fault and the sender is owed a partner', async () => {

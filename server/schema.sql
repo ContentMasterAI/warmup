@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS letters (
   PRIMARY KEY (match_id, seq)
 );
 CREATE INDEX IF NOT EXISTS letters_from ON letters(from_id, sent_at);
+-- One row per unanswered letter; `at` is when the reply was due. Days are counted, not rows.
 CREATE TABLE IF NOT EXISTS strikes (member_id INTEGER NOT NULL, match_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (member_id, match_id));
 CREATE TABLE IF NOT EXISTS flags (match_id TEXT NOT NULL, by_id INTEGER NOT NULL, against_id INTEGER NOT NULL, reason TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (match_id, by_id));
 CREATE INDEX IF NOT EXISTS flags_against ON flags(against_id, at);

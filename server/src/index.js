@@ -106,13 +106,13 @@ async function body(req) {
 async function member(req, db) {
   const token = (req.headers.get('authorization') || '').replace(/^Bearer /, '');
   const m = token && await db.prepare('SELECT * FROM members WHERE token_hash=?').bind(await sha(token)).first();
-  if (!m) throw new Bad('not_a_member', 401, 'This mailbox is not in the network. It left, never joined, or was removed because 3 letters went unanswered (or 3 members reported it). A removed mailbox can join again after 30 days.');
+  if (!m) throw new Bad('not_a_member', 401, 'This mailbox is not in the network. It left, never joined, or was removed because replies were missed on 3 days (or 3 members reported it). A removed mailbox can join again after 30 days.');
   return m;
 }
 
 async function join(req, db, now) {
   const p = await body(req);
-  if (p.daily_task !== true) throw new Bad('daily_task', 400, 'Members check for letters every day. Create a daily scheduled task first, then set daily_task to true. A mailbox without one collects unanswered letters and is removed after the third.');
+  if (p.daily_task !== true) throw new Bad('daily_task', 400, 'Members check for letters every day. Create a daily scheduled task first, then set daily_task to true. A mailbox without one collects unanswered letters and is removed after 3 missed days.');
   if (p.consent !== true) throw new Bad('consent', 400, 'Set consent to true once the owner has agreed to share this profile with matched members and to answer every letter.');
   const email = String(p.email || '').trim().toLowerCase();
   if (email.length > 120 || !/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) throw new Bad('bad_email', 400, 'email is not valid.');
@@ -169,8 +169,9 @@ export async function settle(db, rows, now) {
     if (!done.meta.changes) continue;
     await db.prepare('UPDATE members SET credit=MIN(credit+1,5) WHERE id=?').bind(l.from_id).run();
     if (!fault || !who || who.status !== 'active') continue;
-    await db.prepare('INSERT OR IGNORE INTO strikes VALUES(?,?,?)').bind(who.id, m.id, now).run();
-    const n = await db.prepare('SELECT COUNT(*) n FROM strikes WHERE member_id=? AND at>?').bind(who.id, now - RULES.strikeDays * DAY).first();
+    await db.prepare('INSERT OR IGNORE INTO strikes VALUES(?,?,?)').bind(who.id, m.id, m.due).run();
+    // A strike is a missed day: every reply that fell due on one UTC day counts once.
+    const n = await db.prepare('SELECT COUNT(DISTINCT at/86400000) n FROM strikes WHERE member_id=? AND at>?').bind(who.id, now - RULES.strikeDays * DAY).first();
     if (n.n >= RULES.strikes) await remove(db, who, now);
   }
 }
@@ -287,7 +288,7 @@ async function pair(db, me, now) {
 // Things the owner should hear about, in plain words.
 function alerts(recent, missed) {
   const out = [], spam = recent.filter(x => x.folder === 'spam').length, bad = recent.filter(x => /=(fail|softfail|permerror)/.test(x.auth || ''));
-  if (missed) out.push(`${missed} of ${RULES.strikes} missed replies. At ${RULES.strikes} the mailbox is removed. Is the daily task running?`);
+  if (missed) out.push(`${missed} of ${RULES.strikes} missed days in the last 30. At ${RULES.strikes} the mailbox is removed. Is the daily task running?`);
   if (recent.length >= 5 && spam / recent.length > 0.3) out.push(`${spam} of the last ${recent.length} letters landed in spam. The pace is held. Pause other bulk sending from this mailbox and run check.`);
   if (bad.length) out.push(`Receiving providers reported failed authentication on ${bad.length} of the last ${recent.length} letters (${bad[0].auth}). Run check and fix the domain first.`);
   return out;
@@ -304,7 +305,7 @@ async function checkin(req, db, now) {
   // Stored last, so settle() above still sees when this member was away.
   await db.prepare('UPDATE members SET last_checkin=?, rnd=? WHERE id=?').bind(now, Math.random(), me.id).run();
   const recent = (await db.prepare('SELECT folder, auth FROM letters WHERE from_id=? AND seen_at IS NOT NULL ORDER BY sent_at DESC LIMIT 20').bind(me.id).all()).results;
-  const missed = await db.prepare('SELECT COUNT(*) n FROM strikes WHERE member_id=? AND at>?').bind(me.id, now - RULES.strikeDays * DAY).first();
+  const missed = await db.prepare('SELECT COUNT(DISTINCT at/86400000) n FROM strikes WHERE member_id=? AND at>?').bind(me.id, now - RULES.strikeDays * DAY).first();
   const mine = new Set(JSON.parse(me.languages)), write = [], watch = [];
   for (const m of await openMatches(db, me.id)) {
     const partner = { name: m.name, email: m.email, industry: m.industry, topics: JSON.parse(m.topics), language: JSON.parse(m.languages).find(l => mine.has(l)) || 'en' };
@@ -312,7 +313,7 @@ async function checkin(req, db, now) {
     if (m.seq && m.from_id !== me.id && !m.seen_at) watch.push({ ...base, seq: m.seq, message_id_sha256: m.mid_hash, sent_at: m.sent_at, reply_expected: m.seq < m.len, reply_by: m.due });
     else if (next <= m.len && writer(m, next) === me.id) write.push({ ...base, seq: next, last: next === m.len, by: m.due });
   }
-  return json({ status: me.status, letters_per_day: me.level, reports: results, write, watch, missed_replies: missed.n, removed_at: RULES.strikes, alerts: alerts(recent, missed.n) });
+  return json({ status: me.status, letters_per_day: me.level, reports: results, write, watch, missed_days: missed.n, removed_at: RULES.strikes, alerts: alerts(recent, missed.n) });
 }
 
 async function whoami(req, db, now) {
@@ -322,7 +323,8 @@ async function whoami(req, db, now) {
     (SELECT COUNT(*) FROM letters WHERE from_id=?1 AND folder='inbox') landed_in_inbox, (SELECT COUNT(*) FROM letters WHERE from_id=?1 AND folder='spam') landed_in_spam,
     (SELECT COUNT(*) FROM letters WHERE from_id=?1 AND folder='promotions') landed_in_promotions,
     (SELECT COUNT(*) FROM matches WHERE status='not_delivered' AND (a=?1 OR b=?1)) exchanges_with_a_lost_letter,
-    (SELECT COUNT(*) FROM strikes WHERE member_id=?1 AND at>?2) unanswered_30_days`).bind(me.id, now - RULES.strikeDays * DAY).first();
+    (SELECT COUNT(*) FROM strikes WHERE member_id=?1 AND at>?2) unanswered_30_days,
+    (SELECT COUNT(DISTINCT at/86400000) FROM strikes WHERE member_id=?1 AND at>?2) missed_days_30_days`).bind(me.id, now - RULES.strikeDays * DAY).first();
   // Where this mailbox's letters landed, by week and by receiving provider.
   const tally = key => `SELECT ${key} k, COUNT(*) letters, SUM(l.folder='inbox') inbox, SUM(l.folder='promotions') promotions, SUM(l.folder='spam') spam
     FROM letters l JOIN members p ON p.id=l.to_id WHERE l.from_id=? AND l.seen_at IS NOT NULL GROUP BY 1 ORDER BY 1`;
